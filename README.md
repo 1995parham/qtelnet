@@ -1,97 +1,101 @@
-<h1 align="center"> qtelnet </h1>
-<h6 align="center"> Your telnet in the future </h6>
+# qtelnet
 
-## Introduction
+<p align="center">
+<img alt="qtelnet: telnet, but over QUIC. A panda types at an old computer, and three glowing lines run from it to a smiling server." src=".github/assets/banner.webp" width="100%">
+</p>
 
-QUIC is an application layer protocol based on UDP which tries to simulate TCP features in the application layer.
-`qtelnet` works like telnet but for QUIC. You can connect to a QUIC server and send or receive information bidirectionally.
+[![test](https://img.shields.io/github/actions/workflow/status/1995parham/qtelnet/test.yaml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=test)](https://github.com/1995parham/qtelnet/actions/workflows/test.yaml)
+[![Go version](https://img.shields.io/github/go-mod/go-version/1995parham/qtelnet?style=flat-square&logo=go&logoColor=white&color=00ADD8)](go.mod)
+[![QUIC: RFC 9000](https://img.shields.io/badge/QUIC-RFC_9000-E879F9?style=flat-square)](https://www.rfc-editor.org/rfc/rfc9000)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-FB7185?style=flat-square)](LICENSE)
 
-## Installation
+`telnet` opens a connection and lets you type into it, which is the quickest way to try a TCP server. qtelnet does the same for [QUIC](https://www.rfc-editor.org/rfc/rfc9000), the protocol under HTTP/3.
 
-```bash
-go install github.com/1995parham/qtelnet/cmd/client@latest
-```
+- ⌨️ **Type, and it goes.** Every line you write travels on a QUIC stream of its own.
+- 👂 **It listens all the time.** What the server sends shows up as it comes, also when you said nothing.
+- 🏷️ **Any protocol name.** `--alpn` sets the name that the client and the server must agree on.
+- 🧪 **A server to try it with.** A small echo server is in the repository.
 
-Or build from source:
+## Quick start
+
+**1. Build it.** You need Go.
 
 ```bash
 git clone https://github.com/1995parham/qtelnet.git
 cd qtelnet
 go build -o qtelnet ./cmd/client
+go build -o qtelnet-server ./cmd/server
 ```
 
-## Usage
+**2. Start the echo server** in one terminal. It listens on port 8080.
+
+```bash
+./qtelnet-server
+```
+
+**3. Talk to it** from another one. <kbd>ctrl</kbd>+<kbd>d</kbd> ends the conversation.
+
+```text
+$ ./qtelnet 127.0.0.1 8080
+ SUCCESS  connected
+hello
+Echo: hello
+salam
+Echo: salam
+```
+
+## Options
 
 ```bash
 qtelnet [flags] <address> <port>
 ```
 
-### Flags
+| Flag | Short | Default | What it does |
+| --- | --- | --- | --- |
+| `--alpn` | `-a` | `quic-echo` | the protocol name to ask for |
+| `--insecure` | `-K` | `true` | does not check the certificate of the server |
 
-| Flag | Short | Default | Description |
-|------|-------|---------|-------------|
-| `--alpn` | `-a` | `quic-echo` | ALPN protocol to use |
-| `--insecure` | `-K` | `true` | Skip certificate verification |
-| `--help` | `-h` | | Show help |
+> [!WARNING]
+> The certificate is **not** checked by default, because a test server rarely has a real one. Add `--insecure=false` when it matters who answers.
 
-### Examples
+## What about HTTP/3?
 
-Connect to a local QUIC server:
-
-```bash
-./qtelnet 127.0.0.1 8080
-```
-
-Connect to an HTTP/3 server (connection only, see [Notes](#notes)):
+You can connect to an HTTP/3 server, which is a quick way to see whether it is reachable over QUIC:
 
 ```bash
 ./qtelnet -a h3 cloudflare-quic.com 443
 ```
 
-## Testing
+You can't write a request by hand, though. HTTP/3 packs its requests in a binary form, so plain text means nothing to it.
 
-The project includes a simple echo server for testing:
+## How it works
+
+```mermaid
+flowchart LR
+    K(["keyboard"]) --> P["prompt"]
+    P -->|"a new stream for each line"| S[("QUIC server")]
+    S -->|"streams from the server"| A["accepter"]
+    A --> T(["screen"])
+
+    classDef me fill:#22D3EE,stroke:#0E7490,color:#042F36
+    classDef srv fill:#E879F9,stroke:#86198F,color:#3B0540
+    class P,A me
+    class S srv
+```
+
+Both halves run at the same time, in [`prompt.go`](internal/handler/prompt.go) and [`accept.go`](internal/handler/accept.go). qtelnet reads only the streams that the server opens, so your server must answer on a new stream, as the [echo server](cmd/server/main.go) does.
+
+<details>
+<summary><b>Install it with <code>go install</code></b></summary>
+
+That works too, but Go names the program after its folder, so it is called `client`:
 
 ```bash
-# Build both binaries
-go build -o qtelnet ./cmd/client
-go build -o qtelnet-server ./cmd/server
-
-# Terminal 1: Start the server
-./qtelnet-server
-
-# Terminal 2: Connect with the client
-./qtelnet 127.0.0.1 8080
+go install github.com/1995parham/qtelnet/cmd/client@latest
 ```
 
-Type messages in the client terminal, and the server will echo them back.
+</details>
 
-## Project Structure
+## License
 
-```
-qtelnet/
-├── cmd/
-│   ├── client/          # Client entry point
-│   │   └── main.go
-│   └── server/          # Test echo server
-│       └── main.go
-├── internal/
-│   ├── cmd/             # CLI command handling
-│   │   └── root.go
-│   └── handler/         # QUIC stream handlers
-│       ├── accept.go    # Incoming stream handler
-│       └── prompt.go    # User input handler
-├── go.mod
-└── README.md
-```
-
-## How It Works
-
-- **Accepter**: Runs in a goroutine, listening for incoming QUIC streams from the server and printing received data to stdout
-- **Prompt**: Reads user input from stdin, opens a new QUIC stream for each line, and sends data to the server
-
-## Notes
-
-- **HTTP/3 servers won't work** with qtelnet for making HTTP requests. HTTP/3 uses binary framing (like HTTP/2), not plain text like HTTP/1.1. You can establish a QUIC connection, but you can't send readable HTTP requests.
-- For raw telnet-like communication, use the included test server or deploy your own QUIC server that expects plain text over QUIC streams.
-- The `-a` flag lets you specify different ALPN protocols to connect to various QUIC servers, but meaningful communication requires a server that understands plain text.
+[GPL-3.0](LICENSE). The illustration in the banner was made with an image model.
